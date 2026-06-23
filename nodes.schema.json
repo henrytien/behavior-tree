@@ -1,0 +1,369 @@
+{
+  "schemaVersion": 1,
+  "nodes": {
+    "Error": {
+      "title": "Error",
+      "category": "action",
+      "description": "Always returns ERROR.",
+      "childCount": {
+        "min": 0,
+        "max": 0
+      },
+      "params": [],
+      "inputs": [],
+      "outputs": []
+    },
+    "Failer": {
+      "title": "Failer",
+      "category": "action",
+      "description": "Always returns FAILURE.",
+      "childCount": {
+        "min": 0,
+        "max": 0
+      },
+      "params": [],
+      "inputs": [],
+      "outputs": []
+    },
+    "Inverter": {
+      "title": "Inverter",
+      "category": "decorator",
+      "description": "Inverts the child result: SUCCESS<->FAILURE.",
+      "childCount": {
+        "min": 1,
+        "max": 1
+      },
+      "params": [],
+      "inputs": [],
+      "outputs": []
+    },
+    "Limiter": {
+      "title": "Limiter",
+      "category": "decorator",
+      "description": "Allows its child to run at most maxLoop times, then returns FAILURE.",
+      "childCount": {
+        "min": 1,
+        "max": 1
+      },
+      "params": [
+        {
+          "name": "maxLoop",
+          "type": "int",
+          "default": 1,
+          "required": true,
+          "description": "Max number of child executions"
+        }
+      ],
+      "inputs": [],
+      "outputs": []
+    },
+    "Log": {
+      "title": "Log",
+      "category": "action",
+      "description": "Prints an info string to the runtime log; always succeeds.",
+      "childCount": {
+        "min": 0,
+        "max": 0
+      },
+      "params": [
+        {
+          "name": "info",
+          "type": "string",
+          "default": "",
+          "required": false,
+          "description": "Text to print"
+        }
+      ],
+      "inputs": [],
+      "outputs": []
+    },
+    "MaxTime": {
+      "title": "Max Time",
+      "category": "decorator",
+      "description": "Returns FAILURE if its child runs longer than maxTime milliseconds.",
+      "childCount": {
+        "min": 1,
+        "max": 1
+      },
+      "params": [
+        {
+          "name": "maxTime",
+          "type": "int",
+          "default": 1000,
+          "required": true,
+          "description": "Max child execution time in ms"
+        }
+      ],
+      "inputs": [],
+      "outputs": []
+    },
+    "MemPriority": {
+      "title": "Memory Priority",
+      "category": "composite",
+      "description": "Like Priority, but resumes at the last RUNNING child across ticks.",
+      "childCount": {
+        "min": 1,
+        "max": -1
+      },
+      "params": [],
+      "inputs": [],
+      "outputs": []
+    },
+    "MemSequence": {
+      "title": "Memory Sequence",
+      "category": "composite",
+      "description": "Like Sequence, but resumes at the last RUNNING child across ticks.",
+      "childCount": {
+        "min": 1,
+        "max": -1
+      },
+      "params": [],
+      "inputs": [],
+      "outputs": []
+    },
+    "Priority": {
+      "title": "Priority",
+      "category": "composite",
+      "description": "Ticks children in order, returning the first non-FAILURE status.",
+      "childCount": {
+        "min": 1,
+        "max": -1
+      },
+      "params": [],
+      "inputs": [],
+      "outputs": []
+    },
+    "Probability": {
+      "title": "Probability",
+      "category": "decorator",
+      "description": "Runs its child with the configured probability, else returns skip_status.",
+      "childCount": {
+        "min": 1,
+        "max": 1
+      },
+      "params": [
+        {
+          "name": "probability",
+          "type": "float",
+          "default": 0.5,
+          "required": false,
+          "description": "0.0-1.0; aliased by rate/percent"
+        },
+        {
+          "name": "skip_status",
+          "type": "enum",
+          "default": 0,
+          "required": false,
+          "description": "Status returned when the child is skipped",
+          "enum": {
+            "options": [
+              {
+                "value": 0,
+                "label": "success"
+              },
+              {
+                "value": 1,
+                "label": "failure"
+              },
+              {
+                "value": 2,
+                "label": "error"
+              }
+            ]
+          }
+        }
+      ],
+      "inputs": [],
+      "outputs": []
+    },
+    "RandWait": {
+      "title": "Random Wait",
+      "category": "action",
+      "description": "Waits a random duration in [min_ms, max_ms] (chosen once on open).",
+      "childCount": {
+        "min": 0,
+        "max": 0
+      },
+      "params": [
+        {
+          "name": "min_ms",
+          "type": "int",
+          "default": 0,
+          "required": false,
+          "description": "Lower bound in ms (alias: timemini)"
+        },
+        {
+          "name": "max_ms",
+          "type": "int",
+          "default": 0,
+          "required": false,
+          "description": "Upper bound in ms (alias: timemax)"
+        },
+        {
+          "name": "milliseconds",
+          "type": "int",
+          "default": 0,
+          "required": false,
+          "description": "Fixed wait fallback when no range is given"
+        }
+      ],
+      "inputs": [],
+      "outputs": []
+    },
+    "RandomSleep": {
+      "title": "Random Wait",
+      "category": "action",
+      "description": "Waits a random duration in [min_ms, max_ms] (chosen once on open).",
+      "childCount": {
+        "min": 0,
+        "max": 0
+      },
+      "params": [
+        {
+          "name": "min_ms",
+          "type": "int",
+          "default": 0,
+          "required": false,
+          "description": "Lower bound in ms (alias: timemini)"
+        },
+        {
+          "name": "max_ms",
+          "type": "int",
+          "default": 0,
+          "required": false,
+          "description": "Upper bound in ms (alias: timemax)"
+        },
+        {
+          "name": "milliseconds",
+          "type": "int",
+          "default": 0,
+          "required": false,
+          "description": "Fixed wait fallback when no range is given"
+        }
+      ],
+      "inputs": [],
+      "outputs": []
+    },
+    "RepeatUntilFailure": {
+      "title": "Repeat Until Failure",
+      "category": "decorator",
+      "description": "Repeats its child while it returns SUCCESS, up to maxLoop times.",
+      "childCount": {
+        "min": 1,
+        "max": 1
+      },
+      "params": [
+        {
+          "name": "maxLoop",
+          "type": "int",
+          "default": 1,
+          "required": true,
+          "description": "Max repetitions; -1 for unlimited"
+        }
+      ],
+      "inputs": [],
+      "outputs": []
+    },
+    "RepeatUntilSuccess": {
+      "title": "Repeat Until Success",
+      "category": "decorator",
+      "description": "Repeats its child while it returns FAILURE, up to maxLoop times.",
+      "childCount": {
+        "min": 1,
+        "max": 1
+      },
+      "params": [
+        {
+          "name": "maxLoop",
+          "type": "int",
+          "default": 1,
+          "required": true,
+          "description": "Max repetitions; -1 for unlimited"
+        }
+      ],
+      "inputs": [],
+      "outputs": []
+    },
+    "Repeater": {
+      "title": "Repeater",
+      "category": "decorator",
+      "description": "Repeats its child until it returns RUNNING or ERROR, up to maxLoop times.",
+      "childCount": {
+        "min": 1,
+        "max": 1
+      },
+      "params": [
+        {
+          "name": "maxLoop",
+          "type": "int",
+          "default": 1,
+          "required": true,
+          "description": "Max repetitions; -1 for unlimited"
+        }
+      ],
+      "inputs": [],
+      "outputs": []
+    },
+    "Runner": {
+      "title": "Runner",
+      "category": "action",
+      "description": "Always returns RUNNING.",
+      "childCount": {
+        "min": 0,
+        "max": 0
+      },
+      "params": [],
+      "inputs": [],
+      "outputs": []
+    },
+    "Sequence": {
+      "title": "Sequence",
+      "category": "composite",
+      "description": "Ticks children in order, returning the first non-SUCCESS status.",
+      "childCount": {
+        "min": 1,
+        "max": -1
+      },
+      "params": [],
+      "inputs": [],
+      "outputs": []
+    },
+    "Succeeder": {
+      "title": "Succeeder",
+      "category": "action",
+      "description": "Always returns SUCCESS.",
+      "childCount": {
+        "min": 0,
+        "max": 0
+      },
+      "params": [],
+      "inputs": [],
+      "outputs": []
+    },
+    "Wait": {
+      "title": "Wait",
+      "category": "action",
+      "description": "Suspends execution until the given number of milliseconds has elapsed.",
+      "childCount": {
+        "min": 0,
+        "max": 0
+      },
+      "params": [
+        {
+          "name": "milliseconds",
+          "type": "int",
+          "default": 1000,
+          "required": true,
+          "description": "Max wait time in ms"
+        }
+      ],
+      "inputs": [
+        {
+          "pin": "milliseconds",
+          "type": "int"
+        }
+      ],
+      "outputs": []
+    }
+  }
+}

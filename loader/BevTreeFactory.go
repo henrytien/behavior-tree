@@ -39,6 +39,14 @@ func createBaseStructMaps() *bt.RegisterStructMaps {
 	return st
 }
 
+// BaseStructMaps returns a fresh registry of the built-in node types (actions,
+// composites, decorators). It exposes the same registry CreateBehaviorTreeFromConfig
+// builds internally so external tools — notably the btschema generator — can walk
+// the built-in nodes without re-declaring the list.
+func BaseStructMaps() *bt.RegisterStructMaps {
+	return createBaseStructMaps()
+}
+
 // CreateBehaviorTreeFromConfig creates a behavior tree from a configuration.
 func CreateBehaviorTreeFromConfig(config *BTTreeCfg, extMap *bt.RegisterStructMaps) *BehaviorTree {
 	baseMaps := createBaseStructMaps()

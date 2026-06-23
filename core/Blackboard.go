@@ -3,7 +3,14 @@ package core
 import (
 	"fmt"
 	"reflect"
+	"time"
 )
+
+// nowNano returns the current wall-clock time in nanoseconds. Isolated so the
+// trace hot path has one call site and tests can reason about ordering.
+func nowNano() int64 {
+	return time.Now().UnixNano()
+}
 
 /**
  * The Blackboard is the memory structure required by `BehaviorTree` and its
@@ -55,7 +62,7 @@ func NewTreeData() *TreeData {
 	return &TreeData{NewMemory(), make([]IBaseNode, 0), 0, 0}
 }
 
-//------------------------Memory-------------------------
+// ------------------------Memory-------------------------
 type Memory struct {
 	_memory map[string]interface{}
 }
@@ -74,7 +81,7 @@ func (this *Memory) Remove(key string) {
 	delete(this._memory, key)
 }
 
-//------------------------TreeMemory-------------------------
+// ------------------------TreeMemory-------------------------
 type TreeMemory struct {
 	*Memory
 	_treeData   *TreeData
@@ -86,9 +93,25 @@ func NewTreeMemory() *TreeMemory {
 }
 
 //------------------------Blackboard-------------------------
+
+// bbTraceCtx is the trace context the tick keeps current so blackboard accesses
+// can be attributed to the node and tick that caused them. It is set by the
+// tick path; when trace is nil it is never read and the hot path pays only a
+// single nil check.
+type bbTraceCtx struct {
+	trace  TraceWriter
+	tickID uint64
+	treeID string // the visiting node's owning tree (subtree-aware)
+	nodeID string
+	seq    uint32
+}
+
 type Blackboard struct {
 	_baseMemory *Memory
 	_treeMemory map[string]*TreeMemory
+
+	// trace is the optional write/read hook. nil = no tracing (zero cost).
+	trace *bbTraceCtx
 }
 
 func NewBlackboard() *Blackboard {
@@ -100,6 +123,87 @@ func NewBlackboard() *Blackboard {
 func (this *Blackboard) Initialize() {
 	this._baseMemory = NewMemory()
 	this._treeMemory = make(map[string]*TreeMemory)
+	this.trace = nil
+}
+
+// setTraceCtx attaches (or clears) the trace context. Called by the tick path.
+// w == nil clears tracing.
+func (this *Blackboard) setTraceCtx(w TraceWriter) {
+	if w == nil {
+		this.trace = nil
+		return
+	}
+	this.trace = &bbTraceCtx{trace: w}
+}
+
+// updateTraceNode points the trace context at the node currently executing, so
+// the next Set/Get on this blackboard is attributed to it. No-op when tracing
+// is off.
+func (this *Blackboard) updateTraceNode(tickID uint64, treeID, nodeID string, seq uint32) {
+	if this.trace == nil {
+		return
+	}
+	this.trace.tickID = tickID
+	this.trace.treeID = treeID
+	this.trace.nodeID = nodeID
+	this.trace.seq = seq
+}
+
+// recordSet emits a "set" access if tracing is on. old is captured by the
+// caller only when needed.
+func (this *Blackboard) recordSet(key, treeScope, nodeScope string, value, old interface{}) {
+	c := this.trace
+	if c == nil || c.trace == nil {
+		return
+	}
+	c.trace.OnSet(&BlackboardAccess{
+		TickID:    c.tickID,
+		TreeID:    c.treeID,
+		NodeID:    c.nodeID,
+		Seq:       c.seq,
+		Timestamp: nowNano(),
+		Op:        "set",
+		Key:       key,
+		TreeScope: treeScope,
+		NodeScope: nodeScope,
+		CrossTree: isCrossTree(c.treeID, treeScope),
+		Value:     value,
+		OldValue:  old,
+	})
+}
+
+// recordGet emits a "get" access if tracing is on.
+func (this *Blackboard) recordGet(key, treeScope, nodeScope string, value interface{}, found bool) {
+	c := this.trace
+	if c == nil || c.trace == nil {
+		return
+	}
+	c.trace.OnGet(&BlackboardAccess{
+		TickID:    c.tickID,
+		TreeID:    c.treeID,
+		NodeID:    c.nodeID,
+		Seq:       c.seq,
+		Timestamp: nowNano(),
+		Op:        "get",
+		Key:       key,
+		TreeScope: treeScope,
+		NodeScope: nodeScope,
+		CrossTree: isCrossTree(c.treeID, treeScope),
+		Value:     value,
+		Found:     found,
+	})
+}
+
+// isCrossTree reports whether an access to treeScope is "cross-tree" relative
+// to the visiting node's tree: a write/read to global memory ("") or to a tree
+// other than the node's own counts as cross-tree, since that is exactly the
+// inter-tree parameter passing the trace exists to surface.
+func isCrossTree(nodeTreeID, treeScope string) bool {
+	if treeScope == "" {
+		// Global memory is shared by all trees.
+		return true
+	}
+	return nodeTreeID != "" && treeScope != nodeTreeID
 }
 
 /**
@@ -183,12 +287,16 @@ func (this *Blackboard) _getMemory(treeScope, nodeScope string) *Memory {
 **/
 func (this *Blackboard) Set(key string, value interface{}, treeScope, nodeScope string) {
 	var memory = this._getMemory(treeScope, nodeScope)
+	old := this.maybeOld(memory, key)
 	memory.Set(key, value)
+	this.recordSet(key, treeScope, nodeScope, value, old)
 }
 
 func (this *Blackboard) SetMem(key string, value interface{}) {
 	var memory = this._getMemory("", "")
+	old := this.maybeOld(memory, key)
 	memory.Set(key, value)
+	this.recordSet(key, "", "", value, old)
 }
 
 func (this *Blackboard) Remove(key string) {
@@ -197,7 +305,30 @@ func (this *Blackboard) Remove(key string) {
 }
 func (this *Blackboard) SetTree(key string, value interface{}, treeScope string) {
 	var memory = this._getMemory(treeScope, "")
+	old := this.maybeOld(memory, key)
 	memory.Set(key, value)
+	this.recordSet(key, treeScope, "", value, old)
+}
+
+// oldValueCapturer is implemented by tracers that want the previous value
+// recorded on a Set. Checked through the trace context so capturing the old
+// value (an extra map read before every write) stays opt-in.
+type oldValueCapturer interface {
+	captureOld() bool
+}
+
+// maybeOld returns the current value of key when (and only when) tracing is on
+// AND the attached tracer asked for old-value capture. Otherwise it returns nil
+// without touching memory, so the common path adds no read.
+func (this *Blackboard) maybeOld(memory *Memory, key string) interface{} {
+	c := this.trace
+	if c == nil || c.trace == nil {
+		return nil
+	}
+	if oc, ok := c.trace.(oldValueCapturer); ok && oc.captureOld() {
+		return memory.Get(key)
+	}
+	return nil
 }
 func (this *Blackboard) _getTreeData(treeScope string) *TreeData {
 	treeMem := this._getTreeMemory(treeScope)
@@ -243,11 +374,33 @@ func (this *Blackboard) Dump(treeScope string) map[string]interface{} {
 **/
 func (this *Blackboard) Get(key, treeScope, nodeScope string) interface{} {
 	memory := this._getMemory(treeScope, nodeScope)
-	return memory.Get(key)
+	v := memory.Get(key)
+	this.recordGet(key, treeScope, nodeScope, v, v != nil)
+	return v
 }
 func (this *Blackboard) GetMem(key string) interface{} {
 	memory := this._getMemory("", "")
-	return memory.Get(key)
+	v := memory.Get(key)
+	this.recordGet(key, "", "", v, v != nil)
+	return v
+}
+
+// setInternal and getBoolInternal are the framework's own traversal-state
+// accessors (e.g. the per-node "isOpen" flag). They deliberately BYPASS the
+// trace hook: that bookkeeping is not a user blackboard access and recording it
+// would flood the trace — and, for subtree nodes, the cross-tree view — with
+// per-node churn that has nothing to do with the inter-tree parameter passing
+// the trace exists to surface. Behavior is otherwise identical to Set/GetBool.
+func (this *Blackboard) setInternal(key string, value interface{}, treeScope, nodeScope string) {
+	this._getMemory(treeScope, nodeScope).Set(key, value)
+}
+
+func (this *Blackboard) getBoolInternal(key, treeScope, nodeScope string) bool {
+	v := this._getMemory(treeScope, nodeScope).Get(key)
+	if v == nil {
+		return false
+	}
+	return v.(bool)
 }
 func (this *Blackboard) GetFloat64(key, treeScope, nodeScope string) float64 {
 	v := this.Get(key, treeScope, nodeScope)

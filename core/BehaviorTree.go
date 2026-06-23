@@ -22,6 +22,7 @@ type BehaviorTree struct {
 	properties  map[string]interface{}
 	root        IBaseNode
 	debug       interface{}
+	trace       *ExecutionTracer
 	dumpInfo    *config.BTTreeCfg
 }
 
@@ -47,6 +48,7 @@ func (tree *BehaviorTree) Initialize() {
 	tree.properties = make(map[string]interface{})
 	tree.root = nil
 	tree.debug = nil
+	tree.trace = nil
 }
 
 // GetID returns the tree ID.
@@ -69,6 +71,18 @@ func (tree *BehaviorTree) GetTitile() string {
 // SetDebug assigns a debug object used during ticks.
 func (tree *BehaviorTree) SetDebug(debug interface{}) {
 	tree.debug = debug
+}
+
+// SetTrace attaches an execution tracer used during ticks. The tracer is
+// independent of the debugger (SetDebug): a tree may have either, both or
+// neither. Pass nil to disable tracing, after which ticks pay nothing.
+func (tree *BehaviorTree) SetTrace(trace *ExecutionTracer) {
+	tree.trace = trace
+}
+
+// GetTrace returns the attached execution tracer, or nil if none.
+func (tree *BehaviorTree) GetTrace() *ExecutionTracer {
+	return tree.trace
 }
 
 // GetRoot returns the tree root node.
@@ -154,6 +168,16 @@ func (tree *BehaviorTree) Tick(target interface{}, blackboard *Blackboard) bt.St
 	tick.Blackboard = blackboard
 	tick.tree = tree
 
+	// Attach the tracer for this tick, if any. The blackboard's trace context
+	// is set up front and cleared on every return path so a tracer bound to one
+	// tree never bleeds into another tree sharing the same blackboard.
+	if tree.trace != nil {
+		tick.trace = tree.trace
+		tick.tickID = tree.trace.nextTickID()
+		blackboard.setTraceCtx(tree.trace)
+		defer blackboard.setTraceCtx(nil)
+	}
+
 	dbg, _ := tree.debug.(Debugger)
 	if dbg != nil {
 		dbg.OnTickStart(tree.id)
@@ -187,7 +211,9 @@ func (tree *BehaviorTree) Tick(target interface{}, blackboard *Blackboard) bt.St
 	}
 
 	blackboard._getTreeData(tree.id).OpenNodes = currOpenNodes
-	blackboard.SetTree("nodeCount", tick._nodeCount, tree.id)
+	// Framework bookkeeping, not a user access: bypass the trace hook so it does
+	// not pollute the access/cross-tree streams.
+	blackboard.setInternal("nodeCount", tick._nodeCount, tree.id, "")
 
 	return state
 }

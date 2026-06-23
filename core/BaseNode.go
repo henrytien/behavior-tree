@@ -1,7 +1,7 @@
 package core
 
 import (
-	_ "fmt"
+	"fmt"
 
 	bt "github.com/henrytien/behavior-tree"
 	. "github.com/henrytien/behavior-tree/config"
@@ -127,8 +127,8 @@ func (this *BaseNode) Ctor() {
 func (this *BaseNode) SetName(name string) {
 	this.name = name
 }
-func (this *BaseNode) SetTitle(name string) {
-	this.name = name
+func (this *BaseNode) SetTitle(title string) {
+	this.title = title
 }
 
 func (this *BaseNode) SetBaseNodeWorker(worker IBaseWorker) {
@@ -189,11 +189,47 @@ func (this *BaseNode) GetTitle() string {
 **/
 func (this *BaseNode) _execute(tick *Tick) bt.Status {
 	//fmt.Println("_execute :", this.title)
+
+	// TRACE: record this node's visit. Zero cost when no tracer is attached —
+	// a single nil check. The record is appended on ENTER so the trace preserves
+	// traversal (enter) order; the held pointer is finalized in the defer with
+	// exit/duration/status. On panic the defer records the error then RE-PANICS
+	// so the original failure still propagates — e.g. GetProperty panics must
+	// not be swallowed [B4]. (A panic finalizes this node AND every ancestor on
+	// the stack as "error", which is the honest picture: each errored.)
+	var rec *TraceRecord
+	if tick.trace != nil {
+		treeID := tick.traceTreeID()
+		rec = &TraceRecord{
+			TickID:    tick.tickID,
+			TreeID:    treeID,
+			NodeID:    this.id,
+			Seq:       tick.nextSeq(),
+			NodeName:  this.GetName(),
+			NodeTitle: this.GetTitle(),
+			Category:  this.GetCategory(),
+			EnterTime: nowNano(),
+		}
+		tick.trace.addRecord(rec)
+		// Point the blackboard's trace context at this node so any blackboard
+		// access it performs is attributed here.
+		tick.Blackboard.updateTraceNode(rec.TickID, treeID, this.id, rec.Seq)
+		defer func() {
+			rec.ExitTime = nowNano()
+			rec.Duration = rec.ExitTime - rec.EnterTime
+			if r := recover(); r != nil {
+				rec.Status = statusString(bt.ERROR)
+				rec.Error = fmt.Sprint(r)
+				panic(r) // never swallow
+			}
+		}()
+	}
+
 	// ENTER
 	this._enter(tick)
 
 	// OPEN
-	if !tick.Blackboard.GetBool("isOpen", tick.tree.id, this.id) {
+	if !tick.Blackboard.getBoolInternal("isOpen", tick.tree.id, this.id) {
 		this._open(tick)
 	}
 
@@ -216,6 +252,13 @@ func (this *BaseNode) _execute(tick *Tick) bt.Status {
 
 	// EXIT
 	this._exit(tick)
+
+	// TRACE: record the returned status on the normal path. The deferred hook
+	// reads rec.Status to build the final record (and overrides it to "error"
+	// on panic).
+	if rec != nil {
+		rec.Status = statusString(status)
+	}
 
 	return status
 }
@@ -243,7 +286,7 @@ func (this *BaseNode) _enter(tick *Tick) {
 func (this *BaseNode) _open(tick *Tick) {
 	//fmt.Println("_open :", this.title)
 	tick._openNode(this)
-	tick.Blackboard.Set("isOpen", true, tick.tree.id, this.id)
+	tick.Blackboard.setInternal("isOpen", true, tick.tree.id, this.id)
 	this.OnOpen(tick)
 }
 
@@ -268,7 +311,7 @@ func (this *BaseNode) _tick(tick *Tick) bt.Status {
 **/
 func (this *BaseNode) _close(tick *Tick) {
 	tick._closeNode(this)
-	tick.Blackboard.Set("isOpen", false, tick.tree.id, this.id)
+	tick.Blackboard.setInternal("isOpen", false, tick.tree.id, this.id)
 	this.OnClose(tick)
 }
 

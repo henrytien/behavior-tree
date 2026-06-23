@@ -69,3 +69,22 @@ func (rsm *RegisterStructMaps) CheckElem(name string) bool {
 func (rsm *RegisterStructMaps) Register(name string, c interface{}) {
 	rsm.maps[name] = reflect.TypeOf(c).Elem()
 }
+
+// Each iterates every registered name and its concrete (element) type. Order is
+// unspecified (map iteration); callers that need determinism should sort the
+// names from Names. This exported accessor lets external tools (e.g. the
+// btschema generator) walk the otherwise-unexported registry.
+func (rsm *RegisterStructMaps) Each(fn func(name string, t reflect.Type)) {
+	for name, t := range rsm.maps {
+		fn(name, t)
+	}
+}
+
+// Names returns all registered node names. Order is unspecified; sort if needed.
+func (rsm *RegisterStructMaps) Names() []string {
+	out := make([]string, 0, len(rsm.maps))
+	for name := range rsm.maps {
+		out = append(out, name)
+	}
+	return out
+}

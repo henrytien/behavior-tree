@@ -50,3 +50,17 @@ type BreakpointController interface {
 	// immediately when no breakpoint applies.
 	OnNodeEnter(treeID, nodeID string)
 }
+
+// TraceExporter is an OPTIONAL view onto a tree's execution trace. It exists so
+// a debugger (or any tool) MAY surface the trace without coupling to the
+// concrete *ExecutionTracer: there is no hard dependency between the tracer and
+// the debugger. *ExecutionTracer satisfies this interface.
+//
+// The trace lives in the `trace` slot (BehaviorTree.SetTrace); the WebSocket
+// debugger keeps the independent `debug` slot. The two coexist.
+type TraceExporter interface {
+	// Records returns the buffered node-visit records in chronological order.
+	Records() []*TraceRecord
+	// Accesses returns the buffered blackboard accesses in chronological order.
+	Accesses() []*BlackboardAccess
+}

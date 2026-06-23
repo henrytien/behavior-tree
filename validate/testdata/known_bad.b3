@@ -1,0 +1,65 @@
+{
+  "name": "known_bad",
+  "description": "Deliberately broken project used by validate tests.",
+  "data": {
+    "version": "0.3.1",
+    "scope": "project",
+    "selectedTree": "no-such-tree",
+    "trees": [
+      {
+        "version": "0.3.1",
+        "scope": "tree",
+        "id": "main-tree",
+        "title": "main_tree",
+        "root": "missing-root",
+        "properties": {},
+        "nodes": {
+          "root": {
+            "id": "root",
+            "name": "Sequence",
+            "title": "Root",
+            "category": "composite",
+            "children": ["ghost-child", "dec", "leaf-with-kids", "subtree-bad"]
+          },
+          "dec": {
+            "id": "dec",
+            "name": "Inverter",
+            "title": "Dec",
+            "category": "decorator",
+            "children": ["w1", "w2"]
+          },
+          "leaf-with-kids": {
+            "id": "leaf-with-kids",
+            "name": "Wait",
+            "title": "Leaf",
+            "category": "action",
+            "properties": { "milliseconds": "soon", "bogus_param": 1 },
+            "children": ["w1"]
+          },
+          "w1": {
+            "id": "w1",
+            "name": "Wait",
+            "title": "W1",
+            "category": "action",
+            "properties": {}
+          },
+          "w2": {
+            "id": "key-mismatch",
+            "name": "Probability",
+            "title": "W2",
+            "category": "weird-category",
+            "properties": { "skip_status": 99 }
+          },
+          "subtree-bad": {
+            "id": "subtree-bad",
+            "name": "does-not-exist-tree-id",
+            "title": "BadSub",
+            "category": "tree"
+          }
+        }
+      }
+    ],
+    "custom_nodes": []
+  },
+  "path": "validate/testdata/known_bad.b3"
+}

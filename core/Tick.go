@@ -37,6 +37,23 @@ type Tick struct {
 	 */
 	debug interface{}
 	/**
+	 * The execution trace reference. Independent of debug: a tree may have a
+	 * tracer, a debugger, both, or neither. nil = no tracing, zero cost.
+	 * @property {*ExecutionTracer} trace
+	 * @readOnly
+	 */
+	trace *ExecutionTracer
+	/**
+	 * tickID identifies the current tick within the tracer. Set once per tick
+	 * when a tracer is attached; 0 otherwise.
+	**/
+	tickID uint64
+	/**
+	 * seq is the 0-based per-tick visit counter. Incremented as each node is
+	 * entered so trace records preserve traversal order.
+	**/
+	seq uint32
+	/**
 	 * The target object reference.
 	 * @property {Object} target
 	 * @readOnly
@@ -89,6 +106,9 @@ func (this *Tick) Initialize() {
 	// set by BehaviorTree
 	this.tree = nil
 	this.debug = nil
+	this.trace = nil
+	this.tickID = 0
+	this.seq = 0
 	this.target = nil
 	this.Blackboard = nil
 
@@ -121,7 +141,7 @@ func (this *Tick) _enterNode(node IBaseNode) {
  * @param {Object} node The node that called this method.
  * @protected
 **/
-func (this *Tick) _openNode(node *BaseNode) {
+func (this *Tick) _openNode(node IBaseNode) {
 	// TODO: call debug here
 }
 
@@ -131,7 +151,7 @@ func (this *Tick) _openNode(node *BaseNode) {
  * @param {Object} node The node that called this method.
  * @protected
 **/
-func (this *Tick) _tickNode(node *BaseNode) {
+func (this *Tick) _tickNode(node IBaseNode) {
 	// TODO: call debug here
 	//fmt.Println("Tick _tickNode :", this.debug, " id:", node.GetID(), node.GetTitle())
 }
@@ -142,7 +162,7 @@ func (this *Tick) _tickNode(node *BaseNode) {
  * @param {Object} node The node that called this method.
  * @protected
 **/
-func (this *Tick) _closeNode(node *BaseNode) {
+func (this *Tick) _closeNode(node IBaseNode) {
 	// TODO: call debug here
 
 	ulen := len(this._openNodes)
@@ -181,12 +201,42 @@ func (this *Tick) GetLastSubTree() *SubTree {
  * @param {Object} node The node that called this method.
  * @protected
 **/
-func (this *Tick) _exitNode(node *BaseNode) {
+func (this *Tick) _exitNode(node IBaseNode) {
 	// TODO: call debug here
 }
 
 func (this *Tick) GetTarget() interface{} {
 	return this.target
+}
+
+// traceTreeID returns the id of the tree that owns the currently executing
+// node, for trace attribution. When a SubTree is on the stack, that subtree's
+// id is used so a node's events are attributed to the subtree it actually runs
+// in, not the root tree that invoked it [B5]. The subtree's loaded tree id is
+// preferred (resolved via the registered loader); if it cannot be resolved the
+// SubTree node's name — which is the subtree identifier — is used as a stable
+// fallback.
+func (this *Tick) traceTreeID() string {
+	if sub := this.GetLastSubTree(); sub != nil {
+		name := sub.GetName()
+		if subTreeLoadFunc != nil {
+			if st := subTreeLoadFunc(name); st != nil {
+				return st.GetID()
+			}
+		}
+		return name
+	}
+	if this.tree != nil {
+		return this.tree.id
+	}
+	return ""
+}
+
+// nextSeq returns the next per-tick sequence number and advances the counter.
+func (this *Tick) nextSeq() uint32 {
+	s := this.seq
+	this.seq++
+	return s
 }
 
 // reportNodeStatus forwards a visited node's returned status to the debugger,
