@@ -16,7 +16,10 @@ package debug
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -110,8 +113,8 @@ type WSServer struct {
 	// goroutine can block on a breakpoint without holding the broadcast lock).
 	bpMu        sync.Mutex
 	breakpoints map[string]bool
-	stepping    bool             // pause at the next node entered, regardless of breakpoints
-	resumeCh    chan resumeCmd   // non-nil only while paused; the tick goroutine waits on it
+	stepping    bool           // pause at the next node entered, regardless of breakpoints
+	resumeCh    chan resumeCmd // non-nil only while paused; the tick goroutine waits on it
 
 	done   chan struct{}
 	closed atomic.Bool
@@ -145,9 +148,7 @@ func newServer(flushInterval time.Duration) *WSServer {
 	return &WSServer{
 		flushInterval: flushInterval,
 		upgrader: websocket.Upgrader{
-			// Local debugging tool: accept any origin. Bind to localhost in
-			// production deployments if network exposure is a concern.
-			CheckOrigin: func(*http.Request) bool { return true },
+			CheckOrigin: debugOriginAllowed,
 		},
 		clients:     make(map[*client]struct{}),
 		last:        make(map[string]string),
@@ -156,6 +157,32 @@ func newServer(flushInterval time.Duration) *WSServer {
 		connected:   make(chan struct{}),
 		done:        make(chan struct{}),
 	}
+}
+
+// debugOriginAllowed permits packaged/non-browser clients, local editor pages,
+// and pages served from the same host as the debugger. It rejects unrelated
+// browser origins so a website cannot silently control a local debug session.
+func debugOriginAllowed(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" || origin == "null" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+		return false
+	}
+	originHost := parsed.Hostname()
+	if strings.EqualFold(originHost, "localhost") {
+		return true
+	}
+	if ip := net.ParseIP(originHost); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	requestHost := r.Host
+	if host, _, err := net.SplitHostPort(r.Host); err == nil {
+		requestHost = host
+	}
+	return strings.EqualFold(originHost, strings.Trim(requestHost, "[]"))
 }
 
 // statusString maps a runtime status to the protocol enum.

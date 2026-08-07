@@ -70,6 +70,37 @@ func TestWSServer_HelloOnConnect(t *testing.T) {
 	}
 }
 
+func TestWSServer_RejectsCrossSiteBrowserOrigins(t *testing.T) {
+	s := newServer(5 * time.Millisecond)
+	tests := []struct {
+		name   string
+		origin string
+		host   string
+		want   bool
+	}{
+		{name: "no browser origin", host: "127.0.0.1:6112", want: true},
+		{name: "packaged editor null origin", origin: "null", host: "127.0.0.1:6112", want: true},
+		{name: "localhost editor", origin: "http://localhost:8001", host: "localhost:6112", want: true},
+		{name: "loopback editor", origin: "http://127.0.0.1:8001", host: "127.0.0.1:6112", want: true},
+		{name: "same host editor", origin: "https://debug.internal:8001", host: "debug.internal:6112", want: true},
+		{name: "unrelated website", origin: "https://evil.example", host: "127.0.0.1:6112", want: false},
+		{name: "malformed origin", origin: "://broken", host: "127.0.0.1:6112", want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "http://"+test.host+"/debug", nil)
+			request.Host = test.host
+			if test.origin != "" {
+				request.Header.Set("Origin", test.origin)
+			}
+			if got := s.upgrader.CheckOrigin(request); got != test.want {
+				t.Fatalf("CheckOrigin(%q, host %q) = %v, want %v", test.origin, test.host, got, test.want)
+			}
+		})
+	}
+}
+
 func TestWSServer_StreamsStatusChanges(t *testing.T) {
 	s, url, cleanup := newTestServer(t)
 	defer cleanup()
