@@ -15,7 +15,9 @@
 package debug
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -95,6 +97,8 @@ type WSServer struct {
 	flushInterval time.Duration
 	upgrader      websocket.Upgrader
 	httpServer    *http.Server
+	listener      net.Listener
+	addr          string
 
 	mu      sync.Mutex
 	clients map[*client]struct{}
@@ -136,10 +140,32 @@ func NewWSServer(addr string) *WSServer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/debug", s.handleWS)
 	s.httpServer = &http.Server{Addr: addr, Handler: mux}
+	s.addr = addr
 
 	go func() { _ = s.httpServer.ListenAndServe() }()
 	go s.flushLoop()
 	return s
+}
+
+// NewWSServerChecked creates a WSServer after synchronously binding addr.
+// It returns a binding error to the caller instead of losing it in the server
+// goroutine. Clients connect to the /debug path. Call Close to stop.
+func NewWSServerChecked(addr string) (*WSServer, error) {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+
+	s := newServer(defaultFlushInterval)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug", s.handleWS)
+	s.httpServer = &http.Server{Addr: addr, Handler: mux}
+	s.listener = listener
+	s.addr = listener.Addr().String()
+
+	go func() { _ = s.httpServer.Serve(listener) }()
+	go s.flushLoop()
+	return s, nil
 }
 
 // newServer builds a server without binding a port. Used by NewWSServer and by
@@ -159,30 +185,31 @@ func newServer(flushInterval time.Duration) *WSServer {
 	}
 }
 
-// debugOriginAllowed permits packaged/non-browser clients, local editor pages,
-// and pages served from the same host as the debugger. It rejects unrelated
-// browser origins so a website cannot silently control a local debug session.
+// debugOriginAllowed permits non-browser clients and editor pages served from
+// loopback. Null/file and non-loopback browser origins are rejected so a
+// sandboxed page or DNS-rebinding site cannot control a local debug session.
 func debugOriginAllowed(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
-	if origin == "" || origin == "null" {
+	if origin == "" {
 		return true
 	}
 	parsed, err := url.Parse(origin)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
 		return false
 	}
-	originHost := parsed.Hostname()
-	if strings.EqualFold(originHost, "localhost") {
-		return true
-	}
-	if ip := net.ParseIP(originHost); ip != nil && ip.IsLoopback() {
-		return true
-	}
 	requestHost := r.Host
 	if host, _, err := net.SplitHostPort(r.Host); err == nil {
 		requestHost = host
 	}
-	return strings.EqualFold(originHost, strings.Trim(requestHost, "[]"))
+	return isLoopbackHost(parsed.Hostname()) && isLoopbackHost(strings.Trim(requestHost, "[]"))
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // statusString maps a runtime status to the protocol enum.
@@ -465,10 +492,16 @@ func (s *WSServer) Close() error {
 	}
 	s.mu.Unlock()
 
+	var closeErr error
 	if s.httpServer != nil {
-		return s.httpServer.Close()
+		closeErr = s.httpServer.Close()
 	}
-	return nil
+	if s.listener != nil {
+		if err := s.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) && closeErr == nil {
+			closeErr = err
+		}
+	}
+	return closeErr
 }
 
 // PauseOnFirstNode arms a one-shot pause so the very next node entered freezes,
@@ -490,19 +523,20 @@ func (s *WSServer) PauseOnFirstNode() {
 // A non-positive timeout waits indefinitely (until a client connects or Close).
 func (s *WSServer) WaitForClient(timeout time.Duration) bool {
 	if timeout <= 0 {
-		select {
-		case <-s.connected:
-			return true
-		case <-s.done:
-			return false
-		}
+		return s.WaitForClientContext(context.Background())
 	}
-	t := time.NewTimer(timeout)
-	defer t.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return s.WaitForClientContext(ctx)
+}
+
+// WaitForClientContext blocks until the first client connects, the context is
+// canceled, or the server closes. It returns true only for a connection.
+func (s *WSServer) WaitForClientContext(ctx context.Context) bool {
 	select {
 	case <-s.connected:
 		return true
-	case <-t.C:
+	case <-ctx.Done():
 		return false
 	case <-s.done:
 		return false
@@ -512,10 +546,7 @@ func (s *WSServer) WaitForClient(timeout time.Duration) bool {
 // Addr returns the address the HTTP server is listening on, or "" if not
 // started via NewWSServer.
 func (s *WSServer) Addr() string {
-	if s.httpServer == nil {
-		return ""
-	}
-	return s.httpServer.Addr
+	return s.addr
 }
 
 // jsonMarshal is a thin wrapper so the marshal strategy lives in one place.

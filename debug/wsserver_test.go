@@ -1,7 +1,9 @@
 package debug
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,10 +81,11 @@ func TestWSServer_RejectsCrossSiteBrowserOrigins(t *testing.T) {
 		want   bool
 	}{
 		{name: "no browser origin", host: "127.0.0.1:6112", want: true},
-		{name: "packaged editor null origin", origin: "null", host: "127.0.0.1:6112", want: true},
+		{name: "sandboxed null origin", origin: "null", host: "127.0.0.1:6112", want: false},
 		{name: "localhost editor", origin: "http://localhost:8001", host: "localhost:6112", want: true},
 		{name: "loopback editor", origin: "http://127.0.0.1:8001", host: "127.0.0.1:6112", want: true},
-		{name: "same host editor", origin: "https://debug.internal:8001", host: "debug.internal:6112", want: true},
+		{name: "same non-loopback host", origin: "https://debug.internal:8001", host: "debug.internal:6112", want: false},
+		{name: "loopback origin to non-loopback host", origin: "http://127.0.0.1:8001", host: "debug.internal:6112", want: false},
 		{name: "unrelated website", origin: "https://evil.example", host: "127.0.0.1:6112", want: false},
 		{name: "malformed origin", origin: "://broken", host: "127.0.0.1:6112", want: false},
 	}
@@ -396,6 +399,63 @@ func TestWSServer_WaitForClient(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("WaitForClient did not return after a client connected")
+	}
+}
+
+func TestNewWSServerCheckedReturnsPortBindingError(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("occupy port: %v", err)
+	}
+	defer occupied.Close()
+
+	server, err := NewWSServerChecked(occupied.Addr().String())
+	if err == nil {
+		if server != nil {
+			_ = server.Close()
+		}
+		t.Fatal("NewWSServerChecked succeeded on an occupied port")
+	}
+	if server != nil {
+		t.Fatalf("server = %#v, want nil after binding failure", server)
+	}
+}
+
+func TestNewWSServerCheckedListensBeforeReturning(t *testing.T) {
+	server, err := NewWSServerChecked("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("NewWSServerChecked: %v", err)
+	}
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws://"+server.Addr()+"/debug", nil)
+	if err != nil {
+		t.Fatalf("dial checked server: %v", err)
+	}
+	defer conn.Close()
+	if got := readJSON(t, conn)["type"]; got != "hello" {
+		t.Fatalf("first message type = %v, want hello", got)
+	}
+}
+
+func TestWSServer_WaitForClientContextReturnsOnCancellation(t *testing.T) {
+	server := newServer(time.Hour)
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan bool, 1)
+	go func() { done <- server.WaitForClientContext(ctx) }()
+
+	cancel()
+	select {
+	case connected := <-done:
+		if connected {
+			t.Fatal("WaitForClientContext returned true after cancellation")
+		}
+		if ctx.Err() != context.Canceled {
+			t.Fatalf("context error = %v, want context.Canceled", ctx.Err())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("WaitForClientContext did not return after cancellation")
 	}
 }
 
