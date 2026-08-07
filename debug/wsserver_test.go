@@ -104,6 +104,32 @@ func TestWSServer_RejectsCrossSiteBrowserOrigins(t *testing.T) {
 	}
 }
 
+func TestPackagedEditorOriginsRequireLoopbackListener(t *testing.T) {
+	tests := []struct {
+		name       string
+		listenAddr string
+		want       bool
+	}{
+		{name: "IPv4 loopback", listenAddr: "127.0.0.1:6112", want: true},
+		{name: "IPv6 loopback", listenAddr: "[::1]:6112", want: true},
+		{name: "localhost", listenAddr: "localhost:6112", want: true},
+		{name: "IPv4 wildcard", listenAddr: "0.0.0.0:6112", want: false},
+		{name: "empty wildcard", listenAddr: ":6112", want: false},
+		{name: "non-loopback host", listenAddr: "debug.internal:6112", want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:6112/debug", nil)
+			request.Host = "127.0.0.1:6112"
+			request.Header.Set("Origin", "null")
+			if got := debugOriginAllowedForListener(test.listenAddr)(request); got != test.want {
+				t.Fatalf("CheckOrigin on listener %q = %v, want %v", test.listenAddr, got, test.want)
+			}
+		})
+	}
+}
+
 func TestWSServer_StreamsStatusChanges(t *testing.T) {
 	s, url, cleanup := newTestServer(t)
 	defer cleanup()
@@ -435,6 +461,56 @@ func TestNewWSServerCheckedListensBeforeReturning(t *testing.T) {
 	defer conn.Close()
 	if got := readJSON(t, conn)["type"]; got != "hello" {
 		t.Fatalf("first message type = %v, want hello", got)
+	}
+}
+
+func TestNewWSServerCheckedAllowsPackagedEditorOriginsOnLoopback(t *testing.T) {
+	server, err := NewWSServerChecked("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("NewWSServerChecked: %v", err)
+	}
+	defer server.Close()
+
+	for _, origin := range []string{"null", "file://"} {
+		t.Run(origin, func(t *testing.T) {
+			header := http.Header{}
+			header.Set("Origin", origin)
+			conn, response, err := websocket.DefaultDialer.Dial("ws://"+server.Addr()+"/debug", header)
+			if err != nil {
+				if response != nil && response.Body != nil {
+					_ = response.Body.Close()
+				}
+				t.Fatalf("dial packaged editor origin %q: %v", origin, err)
+			}
+			defer conn.Close()
+			if got := readJSON(t, conn)["type"]; got != "hello" {
+				t.Fatalf("first message type = %v, want hello", got)
+			}
+		})
+	}
+}
+
+func TestNewWSServerCheckedRejectsNonLoopbackBrowserOrigin(t *testing.T) {
+	server, err := NewWSServerChecked("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("NewWSServerChecked: %v", err)
+	}
+	defer server.Close()
+
+	header := http.Header{}
+	header.Set("Origin", "https://evil.example")
+	conn, response, err := websocket.DefaultDialer.Dial("ws://"+server.Addr()+"/debug", header)
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if response != nil && response.Body != nil {
+		defer response.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("non-loopback browser origin unexpectedly connected")
+	}
+	if response == nil || response.StatusCode != http.StatusForbidden {
+		t.Fatalf("handshake response = %#v, want HTTP %d", response, http.StatusForbidden)
 	}
 }
 

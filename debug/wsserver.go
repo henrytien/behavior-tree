@@ -141,6 +141,7 @@ func NewWSServer(addr string) *WSServer {
 	mux.HandleFunc("/debug", s.handleWS)
 	s.httpServer = &http.Server{Addr: addr, Handler: mux}
 	s.addr = addr
+	s.upgrader.CheckOrigin = debugOriginAllowedForListener(addr)
 
 	go func() { _ = s.httpServer.ListenAndServe() }()
 	go s.flushLoop()
@@ -162,6 +163,7 @@ func NewWSServerChecked(addr string) (*WSServer, error) {
 	s.httpServer = &http.Server{Addr: addr, Handler: mux}
 	s.listener = listener
 	s.addr = listener.Addr().String()
+	s.upgrader.CheckOrigin = debugOriginAllowedForListener(s.addr)
 
 	go func() { _ = s.httpServer.Serve(listener) }()
 	go s.flushLoop()
@@ -186,22 +188,45 @@ func newServer(flushInterval time.Duration) *WSServer {
 }
 
 // debugOriginAllowed permits non-browser clients and editor pages served from
-// loopback. Null/file and non-loopback browser origins are rejected so a
-// sandboxed page or DNS-rebinding site cannot control a local debug session.
+// loopback. Without a known listener address, packaged editor origins stay
+// disabled; constructors install the listener-aware policy below.
 func debugOriginAllowed(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
+	return debugOriginAllowedForListener("")(r)
+}
+
+// debugOriginAllowedForListener permits Electron's null/file origin only when
+// both the debugger listener and request Host are loopback. Wildcard and
+// non-loopback listeners retain the stricter browser-origin policy.
+func debugOriginAllowedForListener(listenAddr string) func(*http.Request) bool {
+	allowPackagedEditor := isLoopbackListenAddr(listenAddr)
+	return func(r *http.Request) bool {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true
+		}
+		requestHost := hostWithoutPort(r.Host)
+		if origin == "null" || strings.EqualFold(origin, "file://") {
+			return allowPackagedEditor && isLoopbackHost(requestHost)
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+			return false
+		}
+		return isLoopbackHost(parsed.Hostname()) && isLoopbackHost(requestHost)
 	}
-	parsed, err := url.Parse(origin)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
-		return false
+}
+
+func isLoopbackListenAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	return err == nil && isLoopbackHost(strings.Trim(host, "[]"))
+}
+
+func hostWithoutPort(hostport string) string {
+	host := hostport
+	if parsed, _, err := net.SplitHostPort(hostport); err == nil {
+		host = parsed
 	}
-	requestHost := r.Host
-	if host, _, err := net.SplitHostPort(r.Host); err == nil {
-		requestHost = host
-	}
-	return isLoopbackHost(parsed.Hostname()) && isLoopbackHost(strings.Trim(requestHost, "[]"))
+	return strings.Trim(host, "[]")
 }
 
 func isLoopbackHost(host string) bool {
